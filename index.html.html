@@ -258,6 +258,27 @@
         .add-menu-btn { background: #f0f0f0; border: 1px solid #ccc; padding: 8px; font-size: 0.95rem; border-radius: 6px; font-weight: bold; cursor: pointer; }
 
         /* 3. 明細與統計 */
+        .search-box {
+            background: #ffffff; border-radius: 12px; padding: 14px; margin-bottom: 15px;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.08); border: 2px solid #80cbc4;
+        }
+        .search-input {
+            width: 100%; padding: 10px 12px; font-size: 1.05rem; border-radius: 8px;
+            border: 1.5px solid #b0bec5; outline: none; margin-top: 6px;
+        }
+        .search-input:focus { border-color: #00796b; }
+        .search-results {
+            margin-top: 10px; max-height: 220px; overflow-y: auto;
+            border: 1px solid #e0e0e0; border-radius: 8px; background: #fafafa;
+        }
+        .search-result-item {
+            padding: 10px 12px; border-bottom: 1px solid #eceff1; cursor: pointer;
+            display: flex; justify-content: space-between; align-items: center; gap: 8px;
+            font-size: 0.98rem;
+        }
+        .search-result-item:last-child { border-bottom: none; }
+        .search-result-item:hover, .search-result-item.active { background: #e0f2f1; font-weight: bold; }
+
         .receipt-paper {
             background: #ffffff; width: 100%; max-width: 420px; margin: 15px auto; padding: 20px;
             border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); border: 1px solid #ddd;
@@ -478,7 +499,20 @@
     <!-- 4. 明細與截圖頁面 -->
     <div id="receipt" class="page">
         <div style="padding: 15px; max-width: 450px; margin: 0 auto;">
-            <label style="font-weight: bold; font-size: 1.1rem;">選擇查看單號：</label>
+            <!-- 🔍 歷史訂單搜尋 -->
+            <div class="search-box">
+                <div style="font-weight: 900; font-size: 1.1rem; color: #00695c;">🔍 搜尋歷史訂單</div>
+                <input type="text" id="historySearchKeyword" class="search-input" placeholder="輸入餐點或關鍵字，例如：4翼 蒜腸" oninput="runHistorySearch()">
+                <div style="display: flex; gap: 8px; align-items: center; margin-top: 8px;">
+                    <input type="date" id="historySearchDate" onchange="runHistorySearch()" style="flex: 1; padding: 8px; font-size: 0.98rem; border-radius: 8px; border: 1.5px solid #b0bec5;">
+                    <button type="button" onclick="clearHistorySearch()" style="padding: 8px 12px; font-size: 0.95rem; font-weight: bold; border-radius: 8px; border: 1px solid #90a4ae; background: #eceff1; color: #37474f; cursor: pointer;">重設</button>
+                </div>
+                <div id="historySearchResults" class="search-results">
+                    <div style="padding: 10px; color: #78909c; font-size: 0.95rem; text-align: center;">輸入關鍵字（如「4翼」）或揀日期搜尋歷史單</div>
+                </div>
+            </div>
+
+            <label style="font-weight: bold; font-size: 1.1rem;">選擇查看單號（今日）：</label>
             <select id="receiptSelect" onchange="renderReceiptDetail()" style="width: 100%; padding: 12px; font-size: 1.2rem; border-radius: 8px; margin: 8px 0 15px 0;">
                 <option value="">-- 請選擇訂單 --</option>
             </select>
@@ -498,7 +532,7 @@
                     </div>
                 </div>
                 <div id="receiptContent">
-                    <p style="text-align: center; color: #888;">請選擇上方單號以顯示明細</p>
+                    <p style="text-align: center; color: #888;">請選擇上方單號或搜尋結果以顯示明細</p>
                 </div>
             </div>
         </div>
@@ -639,6 +673,7 @@
         let customSelectedDate = null;
         let historySelectedValue = null;
         let editingCart = [];
+        let activeReceiptKey = null;
 
         // 時間數值變數 (null 代表不指定)
         let currentHour = null, currentMin = null;
@@ -804,6 +839,7 @@
             document.getElementById(role).classList.add('active');
             document.getElementById('btn-' + role).classList.add('active');
             if (role === 'stats') renderStats();
+            if (role === 'receipt') runHistorySearch();
         }
 
         function toggleDrinkSingle() {
@@ -1122,7 +1158,6 @@
                 return o && (o.timestamp ? o.timestamp >= todayStart : true);
             });
 
-            // 💡 針對廚房的排序器 (獨立排序)
             const kitchenKeys = [...todayKeys].sort((a, b) => {
                 const oA = localOrders[a];
                 const oB = localOrders[b];
@@ -1131,20 +1166,19 @@
                 const isDoneB = (oB.status !== 'pending' || oB.isDeleted);
 
                 if (isDoneA !== isDoneB) {
-                    return isDoneA ? 1 : -1; // 未完成排在前面
+                    return isDoneA ? 1 : -1;
                 }
 
                 const seqA = parseInt(oA.seqNo || 0, 10);
                 const seqB = parseInt(oB.seqNo || 0, 10);
 
                 if (!isDoneA) {
-                    return seqA - seqB; // 未完成：小號碼優先於大號碼
+                    return seqA - seqB;
                 } else {
-                    return seqB - seqA; // 已完成：大號碼優先於小號碼
+                    return seqB - seqA;
                 }
             });
 
-            // 💡 針對出餐的排序器 (獨立排序，依 passStatus 判斷)
             const passKeys = [...todayKeys].sort((a, b) => {
                 const oA = localOrders[a];
                 const oB = localOrders[b];
@@ -1153,22 +1187,21 @@
                 const isDoneB = (oB.passStatus !== 'pending' || oB.isDeleted);
 
                 if (isDoneA !== isDoneB) {
-                    return isDoneA ? 1 : -1; // 未完成排在前面
+                    return isDoneA ? 1 : -1;
                 }
 
                 const seqA = parseInt(oA.seqNo || 0, 10);
                 const seqB = parseInt(oB.seqNo || 0, 10);
 
                 if (!isDoneA) {
-                    return seqA - seqB; // 未完成：小號碼優先於大號碼
+                    return seqA - seqB;
                 } else {
-                    return seqB - seqA; // 已完成：大號碼優先於小號碼
+                    return seqB - seqA;
                 }
             });
 
             let kitchenHtml = '', passHtml = '';
 
-            // 用於明細下拉選單的列表
             todayKeys.sort((a, b) => parseInt(localOrders[b].seqNo || 0, 10) - parseInt(localOrders[a].seqNo || 0, 10)).forEach(k => {
                 const o = localOrders[k];
                 if (!o.isDeleted) {
@@ -1176,7 +1209,6 @@
                 }
             });
 
-            // 渲染廚房卡片
             kitchenKeys.forEach(k => {
                 const o = localOrders[k];
                 const isDel = o.isDeleted === true;
@@ -1225,7 +1257,6 @@
                     </div>`;
             });
 
-            // 渲染出餐卡片
             passKeys.forEach(k => {
                 const o = localOrders[k];
                 const isDel = o.isDeleted === true;
@@ -1280,7 +1311,119 @@
             document.getElementById('passOrders').innerHTML = passHtml || '<div style="color:#fff; text-align:center; grid-column: 1/-1; padding: 30px; font-size: 1.3rem;">📢 今日暫無出餐訂單</div>';
             document.getElementById('receiptSelect').innerHTML = selectOptions;
 
+            if (activeReceiptKey && localOrders[activeReceiptKey] && !localOrders[activeReceiptKey].isDeleted) {
+                renderReceiptByKey(activeReceiptKey);
+            }
+
+            if (document.getElementById('receipt').classList.contains('active')) {
+                runHistorySearch();
+            }
+
             renderStats();
+        }
+
+        function getOrderSearchText(o) {
+            const parts = [
+                o.seqNo || '',
+                o.date || getTodayYMD(o.timestamp),
+                o.time || '',
+                o.remark || '',
+                o.total ? `$${o.total}` : ''
+            ];
+            (o.items || []).forEach(it => {
+                parts.push(it.name || '');
+                parts.push(MENU_FULL_NAMES[it.name] || '');
+                (it.modifiers || []).forEach(m => {
+                    parts.push(m.name || '');
+                    parts.push(MENU_FULL_NAMES[m.name] || '');
+                });
+                (it.notes || []).forEach(n => parts.push(n || ''));
+            });
+            return parts.join(' ').toLowerCase();
+        }
+
+        function getOrderSummary(o) {
+            const names = [];
+            (o.items || []).forEach(it => {
+                names.push(it.name);
+                (it.modifiers || []).forEach(m => names.push(m.name));
+            });
+            return names.join('、');
+        }
+
+        function runHistorySearch() {
+            const kwInput = document.getElementById('historySearchKeyword');
+            const dateInput = document.getElementById('historySearchDate');
+            const resultsEl = document.getElementById('historySearchResults');
+            if (!kwInput || !dateInput || !resultsEl) return;
+
+            const rawKw = kwInput.value.trim().toLowerCase();
+            const selectedDate = dateInput.value;
+
+            if (!rawKw && !selectedDate) {
+                resultsEl.innerHTML = '<div style="padding: 10px; color: #78909c; font-size: 0.95rem; text-align: center;">輸入關鍵字（如「4翼」）或揀日期搜尋歷史單</div>';
+                return;
+            }
+
+            const terms = rawKw ? rawKw.split(/\s+/).filter(Boolean) : [];
+            const matched = [];
+
+            Object.keys(localOrders).forEach(k => {
+                const o = localOrders[k];
+                if (!o || o.isDeleted) return;
+
+                const orderDate = o.date || (o.timestamp ? getTodayYMD(o.timestamp) : '');
+                if (selectedDate && orderDate !== selectedDate) return;
+
+                const searchable = getOrderSearchText(o);
+                const allMatch = terms.every(t => searchable.includes(t));
+                if (allMatch) {
+                    matched.push({ key: k, order: o, orderDate });
+                }
+            });
+
+            matched.sort((a, b) => (b.order.timestamp || 0) - (a.order.timestamp || 0));
+
+            if (matched.length === 0) {
+                resultsEl.innerHTML = '<div style="padding: 12px; color: #c62828; font-size: 0.95rem; text-align: center;">搵唔到符合條件嘅歷史訂單</div>';
+                return;
+            }
+
+            let html = '';
+            matched.slice(0, 50).forEach(({ key, order, orderDate }) => {
+                const isSelected = (activeReceiptKey === key) ? 'active' : '';
+                const summary = getOrderSummary(order);
+                html += `
+                    <div class="search-result-item ${isSelected}" onclick="selectHistoryOrder('${key}')">
+                        <div>
+                            <div>#${order.seqNo} · ${orderDate} ${order.time || ''}</div>
+                            <div style="font-size: 0.88rem; color: #546e7a; margin-top: 2px;">${summary}</div>
+                        </div>
+                        <div style="color: #d84315; font-weight: 900; white-space: nowrap;">$${order.total}</div>
+                    </div>`;
+            });
+
+            if (matched.length > 50) {
+                html += `<div style="padding: 8px; text-align: center; font-size: 0.85rem; color: #607d8b;">顯示前 50 筆（共 ${matched.length} 筆），可加入日期或更多關鍵字收窄範圍</div>`;
+            }
+
+            resultsEl.innerHTML = html;
+        }
+
+        function selectHistoryOrder(key) {
+            activeReceiptKey = key;
+            const selectEl = document.getElementById('receiptSelect');
+            if (selectEl && Array.from(selectEl.options).some(opt => opt.value === key)) {
+                selectEl.value = key;
+            }
+            renderReceiptByKey(key);
+            runHistorySearch();
+        }
+
+        function clearHistorySearch() {
+            document.getElementById('historySearchKeyword').value = '';
+            document.getElementById('historySearchDate').value = '';
+            runHistorySearch();
         }
 
         function switchStatsMode(range) {
@@ -1469,14 +1612,15 @@
             document.getElementById('statRankList').innerHTML = rankHtml || '<div style="color:#888; text-align:center; padding:10px;">該時段無銷售記錄</div>';
         }
 
-        function renderReceiptDetail() {
-            const key = document.getElementById('receiptSelect').value;
+        function renderReceiptByKey(key) {
             const container = document.getElementById('receiptContent');
             if (!key || !localOrders[key]) {
-                container.innerHTML = '<p style="text-align: center; color: #888;">請選擇上方單號以顯示明細</p>';
+                activeReceiptKey = null;
+                container.innerHTML = '<p style="text-align: center; color: #888;">請選擇上方單號或搜尋結果以顯示明細</p>';
                 return;
             }
 
+            activeReceiptKey = key;
             const o = localOrders[key];
             let itemsHtml = '';
             const orderDateStr = o.date || getTodayYMD(o.timestamp);
@@ -1520,9 +1664,15 @@
                 <p style="text-align:center; margin-top:18px; font-size:0.95rem; color:#666; font-weight:bold;">多謝光顧！祝您用餐愉快！</p>`;
         }
 
-        function downloadReceiptImage() {
+        function renderReceiptDetail() {
             const key = document.getElementById('receiptSelect').value;
-            if (!key) return alert('請先選擇要下載的單號！');
+            renderReceiptByKey(key);
+            runHistorySearch();
+        }
+
+        function downloadReceiptImage() {
+            const key = activeReceiptKey || document.getElementById('receiptSelect').value;
+            if (!key || !localOrders[key]) return alert('請先選擇或搜尋要下載的單號！');
 
             const paper = document.getElementById('receiptPaper');
             html2canvas(paper, { scale: 2 }).then(canvas => {
